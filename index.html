@@ -1255,7 +1255,7 @@ async function showAdaptiveExplanation(changes, reasons, factor) {
   const direction = factor < 1 ? 'reduced' : 'increased';
   const pct = Math.round(Math.abs(1 - factor) * 100);
   const changeList = changes.map(c => `Wk${c.week} ${c.day}: ${c.from}→${c.to}mi`).join(', ');
-  showAdaptiveCard('Analyzing your training...', changeList, true);
+  showAdaptiveCard(`Training load ${direction} ~${pct}% based on: ${reasons.join('; ')}`, changeList, false); return;
   const key = getAnthropicKey();
   if (!key) { showAdaptiveCard(`Training load ${direction} ~${pct}% based on: ${reasons.join('; ')}.`, changeList, false); return; }
   const sharedCtxAdaptive = buildCoachContext();
@@ -1464,7 +1464,7 @@ async function saveRun() {
   const runData={userId,date,miles,mins:totalMins,pace,feel:selectedFeel,notes,photos:photoUrls};
   try{
     if(editingRunId){await db.collection('runs').doc(editingRunId).update(runData);showToast('Run updated!');editingRunId=null;}
-    else{const prs=checkForPRs(runData,allRuns);await db.collection('runs').add({...runData,createdAt:firebase.firestore.FieldValue.serverTimestamp()});showToast('Run saved! 🎉');getPostRunFeedback(runData);if(prs.length)setTimeout(()=>showPRCard(prs),2000);setTimeout(()=>{runAdaptivePlan();syncNutritionTargets();},1500);}
+    else{const prs=checkForPRs(runData,allRuns);await db.collection('runs').add({...runData,createdAt:firebase.firestore.FieldValue.serverTimestamp()});showToast('Run saved! 🎉');if(prs.length)setTimeout(()=>showPRCard(prs),2000);setTimeout(()=>{runAdaptivePlan();syncNutritionTargets();},1500);}
     selectedFeel='';selectedPhotoFiles=[];existingPhotoUrls=[];renderLogTab();
   }catch(e){showToast('Error saving — check connection');console.error(e);}
 }

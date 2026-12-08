@@ -1001,7 +1001,21 @@ function buildTodayCard(w) {
 
 function getEffectivePlanDay(weekNum, dayIdx) {
   const plan = getPlan();
-  const base = plan.weeks[weekNum - 1].days[dayIdx];
+  // Schedule shift (from current week onward): Thu->Fri, Fri<-Thu, Sat->rest, Sun<-Sat(long)
+  const wi = (() => { try { return getCurrentWeekInfo(); } catch(e) { return null; } })();
+  const currentWeekNum = wi ? wi.weekNum : 1;
+  let effectiveDayIdx = dayIdx;
+  if (weekNum >= currentWeekNum) {
+    if (dayIdx === 3) effectiveDayIdx = 4;      // Thu: show Fri's workout
+    else if (dayIdx === 4) effectiveDayIdx = 3; // Fri: show Thu's workout
+    else if (dayIdx === 6) effectiveDayIdx = 5; // Sun: show Sat's long run
+    // dayIdx 5 (Sat) becomes rest below
+  }
+  let base = plan.weeks[weekNum - 1].days[effectiveDayIdx];
+  // Sat becomes rest in shifted weeks
+  if (weekNum >= currentWeekNum && dayIdx === 5) {
+    base = { type: 'rest', miles: 0, desc: 'Rest', tip: "Rest day — recover for Sunday's long run.", zones: [] };
+  }
   // Compute the date key for this specific day so Plan edits (saved by date) are found
   const planStart = new Date(plan.planStart); planStart.setHours(0,0,0,0);
   const dayDate = new Date(planStart.getTime() + ((weekNum-1)*7 + dayIdx) * 86400000);
@@ -1255,7 +1269,7 @@ async function showAdaptiveExplanation(changes, reasons, factor) {
   const direction = factor < 1 ? 'reduced' : 'increased';
   const pct = Math.round(Math.abs(1 - factor) * 100);
   const changeList = changes.map(c => `Wk${c.week} ${c.day}: ${c.from}→${c.to}mi`).join(', ');
-  showAdaptiveCard('Analyzing your training...', changeList, true);
+  showAdaptiveCard(`Training load ${direction} ~${pct}% based on: ${reasons.join('; ')}`, changeList, false); return;
   const key = getAnthropicKey();
   if (!key) { showAdaptiveCard(`Training load ${direction} ~${pct}% based on: ${reasons.join('; ')}.`, changeList, false); return; }
   const sharedCtxAdaptive = buildCoachContext();
@@ -1464,7 +1478,7 @@ async function saveRun() {
   const runData={userId,date,miles,mins:totalMins,pace,feel:selectedFeel,notes,photos:photoUrls};
   try{
     if(editingRunId){await db.collection('runs').doc(editingRunId).update(runData);showToast('Run updated!');editingRunId=null;}
-    else{const prs=checkForPRs(runData,allRuns);await db.collection('runs').add({...runData,createdAt:firebase.firestore.FieldValue.serverTimestamp()});showToast('Run saved! 🎉');getPostRunFeedback(runData);if(prs.length)setTimeout(()=>showPRCard(prs),2000);setTimeout(()=>{runAdaptivePlan();syncNutritionTargets();},1500);}
+    else{const prs=checkForPRs(runData,allRuns);await db.collection('runs').add({...runData,createdAt:firebase.firestore.FieldValue.serverTimestamp()});showToast('Run saved! 🎉');if(prs.length)setTimeout(()=>showPRCard(prs),2000);setTimeout(()=>{runAdaptivePlan();syncNutritionTargets();},1500);}
     selectedFeel='';selectedPhotoFiles=[];existingPhotoUrls=[];renderLogTab();
   }catch(e){showToast('Error saving — check connection');console.error(e);}
 }
@@ -3286,5 +3300,27 @@ function closeWhatsNew() {
     <button class="wn-dismiss" onclick="closeWhatsNew()">Got it</button>
   </div>
 </div>
+<!-- What's New Modal -->
+<div id="whats-new-overlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:500;align-items:center;justify-content:center;opacity:0;transition:opacity 0.4s;">
+  <div id="whats-new-modal" style="background:var(--card);border-radius:20px;padding:28px 24px;max-width:340px;width:90%;box-shadow:0 20px 60px rgba(0,0,0,0.4);">
+    <div style="font-size:22px;font-weight:700;margin-bottom:4px;">What's New ✨</div>
+    <div style="font-size:13px;color:var(--text2);margin-bottom:20px;">Schedule update just landed</div>
+    <div style="display:flex;gap:12px;margin-bottom:16px;"><span style="font-size:28px;">📅</span><div><div style="font-weight:600;margin-bottom:2px;">Shifted Training Schedule</div><div style="font-size:13px;color:var(--text2);">Thursday runs move to Friday, Saturday becomes rest, and Sunday is now your long run day.</div></div></div>
+    <button onclick="(function(){var o=document.getElementById('whats-new-overlay');o.style.opacity='0';setTimeout(()=>{o.style.display='none'},400);})()" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-size:16px;font-weight:600;cursor:pointer;margin-top:4px;">Got it!</button>
+  </div>
+</div>
+<script>
+(function(){
+  const VERSION='2026-12-07-v1';
+  try {
+    if(localStorage.getItem('mt_seen_whats_new')!==VERSION){
+      var o=document.getElementById('whats-new-overlay');
+      o.style.display='flex';
+      setTimeout(function(){o.style.opacity='1';},50);
+      localStorage.setItem('mt_seen_whats_new',VERSION);
+    }
+  } catch(e) {}
+})();
+</script>
 </body>
 </html>

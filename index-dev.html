@@ -1007,15 +1007,15 @@ function getEffectivePlanDay(weekNum, dayIdx) {
   let effectiveDayIdx = dayIdx;
   const isRaceWeek = weekNum === plan.totalWeeks;
   if (weekNum >= currentWeekNum && !isRaceWeek) {
-    if (dayIdx === 3) effectiveDayIdx = 4;      // Thu: pull from Fri slot
-    else if (dayIdx === 4) effectiveDayIdx = 3; // Fri: pull from Thu slot
-    else if (dayIdx === 6) effectiveDayIdx = 5; // Sun: pull from Sat slot (long run)
-    // dayIdx === 5 (Sat) becomes rest below
+    if (dayIdx === 4) effectiveDayIdx = 3; // Fri: show Thu's run
+    else if (dayIdx === 6) effectiveDayIdx = 5; // Sun: show Sat's long run
+    // Thu (3) and Sat (5) become rest below
   }
   let base = plan.weeks[weekNum - 1].days[effectiveDayIdx];
-  // Sat becomes a rest day in shifted weeks (not race week)
-  if (weekNum >= currentWeekNum && !isRaceWeek && dayIdx === 5) {
-    base = { type: 'rest', miles: 0, desc: 'Rest', tip: "Rest day — recover for Sunday's long run.", zones: [] };
+  // Thu and Sat become rest days in shifted weeks (not race week)
+  if (weekNum >= currentWeekNum && !isRaceWeek && (dayIdx === 3 || dayIdx === 5)) {
+    const tip = dayIdx === 3 ? "Rest day — run moves to Friday." : "Rest day — long run moves to Sunday.";
+    base = { type: 'rest', miles: 0, desc: 'Rest', tip, zones: [] };
   }
   // Compute the date key for this specific day so Plan edits (saved by date) are found
   const planStart = new Date(plan.planStart); planStart.setHours(0,0,0,0);

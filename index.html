@@ -1001,7 +1001,22 @@ function buildTodayCard(w) {
 
 function getEffectivePlanDay(weekNum, dayIdx) {
   const plan = getPlan();
-  const base = plan.weeks[weekNum - 1].days[dayIdx];
+  // Schedule shift (applied from current week onward): Thu→Fri, Fri←Thu, Sat→rest, Sun←Sat
+  const wi = (() => { try { return getCurrentWeekInfo(); } catch(e) { return null; } })();
+  const currentWeekNum = wi ? wi.weekNum : 1;
+  let effectiveDayIdx = dayIdx;
+  const isRaceWeek = weekNum === plan.totalWeeks;
+  if (weekNum >= currentWeekNum && !isRaceWeek) {
+    if (dayIdx === 3) effectiveDayIdx = 4;      // Thu: pull from Fri slot
+    else if (dayIdx === 4) effectiveDayIdx = 3; // Fri: pull from Thu slot
+    else if (dayIdx === 6) effectiveDayIdx = 5; // Sun: pull from Sat slot (long run)
+    // dayIdx === 5 (Sat) becomes rest below
+  }
+  let base = plan.weeks[weekNum - 1].days[effectiveDayIdx];
+  // Sat becomes a rest day in shifted weeks (not race week)
+  if (weekNum >= currentWeekNum && !isRaceWeek && dayIdx === 5) {
+    base = { type: 'rest', miles: 0, desc: 'Rest', tip: "Rest day — recover for Sunday's long run.", zones: [] };
+  }
   // Compute the date key for this specific day so Plan edits (saved by date) are found
   const planStart = new Date(plan.planStart); planStart.setHours(0,0,0,0);
   const dayDate = new Date(planStart.getTime() + ((weekNum-1)*7 + dayIdx) * 86400000);
@@ -1672,7 +1687,7 @@ function renderPlanTab() {
 
     const weekLabel = `Week ${wi + 1}${phase ? ' — ' + phase : ''}`;
     const dateRange = `${weekStart.toLocaleDateString('en-US',{month:'short',day:'numeric'})} – ${weekEnd.toLocaleDateString('en-US',{month:'short',day:'numeric'})}`;
-    const totalMiles = week.days.reduce((s,d) => s + (d.miles||0), 0);
+    const totalMiles = week.days.reduce((s,d,di) => s + (getEffectivePlanDay(wi+1,di).miles||0), 0);
 
     const DAY_ABBR = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 
@@ -1692,8 +1707,7 @@ function renderPlanTab() {
     week.days.forEach((day, di) => {
       const dayDate = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + di);
       const dateKey = formatDateKey(dayDate);
-      const override = planOverrides[`w${wi+1}d${di}`] || planOverrides[dateKey];
-      const effectiveDay = override || day;
+      const effectiveDay = getEffectivePlanDay(wi + 1, di);
       const isToday = dayDate.getTime() === today.getTime();
       const isPast = dayDate < today;
       const runsOnDay = allRuns.filter(r => r.date === dateKey);
@@ -3286,5 +3300,27 @@ function closeWhatsNew() {
     <button class="wn-dismiss" onclick="closeWhatsNew()">Got it</button>
   </div>
 </div>
+<!-- What's New Modal -->
+<div id="whats-new-overlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:500;align-items:center;justify-content:center;opacity:0;transition:opacity 0.4s;">
+  <div id="whats-new-modal" style="background:var(--card);border-radius:20px;padding:28px 24px;max-width:340px;width:90%;box-shadow:0 20px 60px rgba(0,0,0,0.4);">
+    <div style="font-size:22px;font-weight:700;margin-bottom:4px;">What's New ✨</div>
+    <div style="font-size:13px;color:var(--text2);margin-bottom:20px;">Schedule update just landed</div>
+    <div style="display:flex;gap:12px;margin-bottom:16px;"><span style="font-size:28px;">📅</span><div><div style="font-weight:600;margin-bottom:2px;">Shifted Training Schedule</div><div style="font-size:13px;color:var(--text2);">Thursday runs move to Friday, Saturday becomes rest, and Sunday is now your long run day.</div></div></div>
+    <button onclick="(function(){var o=document.getElementById('whats-new-overlay');o.style.opacity='0';setTimeout(function(){o.style.display='none';},400);})()" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-size:16px;font-weight:600;cursor:pointer;margin-top:4px;">Got it!</button>
+  </div>
+</div>
+<script>
+(function(){
+  var VERSION='2026-12-07-v1';
+  try {
+    if(localStorage.getItem('mt_seen_whats_new')!==VERSION){
+      var o=document.getElementById('whats-new-overlay');
+      o.style.display='flex';
+      setTimeout(function(){o.style.opacity='1';},50);
+      localStorage.setItem('mt_seen_whats_new',VERSION);
+    }
+  } catch(e) {}
+})();
+</script>
 </body>
 </html>

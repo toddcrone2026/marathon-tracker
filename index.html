@@ -783,6 +783,36 @@ function updateHeader() {
   sub.textContent = rd.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ' · ' + plan.name;
 }
 
+// Manual day edits (date-keyed) sync through Firestore so every device and browser shows them
+function getManualEdits() {
+  const out = {};
+  Object.keys(planOverrides).forEach(k => { if (/^\d{4}-\d{2}-\d{2}$/.test(k) && planOverrides[k] && !planOverrides[k].adaptive) out[k] = planOverrides[k]; });
+  return out;
+}
+function pushManualEdits() {
+  try {
+    if (!userId || typeof db === 'undefined') return;
+    const pid = (profile && profile.planId) || 'original';
+    db.collection('users').doc(userId).set({ ['planEdits_' + pid]: getManualEdits() }, { merge: true }).catch(() => {});
+  } catch(e) {}
+}
+function mergeRemoteEdits(data) {
+  try {
+    const pid = (profile && profile.planId) || 'original';
+    const remote = data && data['planEdits_' + pid];
+    const local = getManualEdits();
+    const merged = Object.assign({}, remote || {}, local);
+    let changed = false;
+    Object.keys(merged).forEach(k => { if (JSON.stringify(planOverrides[k]) !== JSON.stringify(merged[k])) { planOverrides[k] = merged[k]; changed = true; } });
+    if (changed) {
+      localStorage.setItem('plan_overrides_' + pid, JSON.stringify(planOverrides));
+      try { renderPlanTab(); } catch(e) {}
+      try { renderDashboard(); } catch(e) {}
+    }
+    if (JSON.stringify(merged) !== JSON.stringify(remote || {})) pushManualEdits();
+  } catch(e) {}
+}
+
 function initApp() {
   const pid = profile.planId || 'original';
   try { planOverrides = JSON.parse(localStorage.getItem('plan_overrides_' + pid) || '{}'); } catch(e) { planOverrides = {}; }
@@ -838,6 +868,7 @@ async function loadData() {
       if (data.hrResting) { profile.hrResting = data.hrResting; }
       if (data.hrMax) { profile.hrMax = data.hrMax; }
       localStorage.setItem('marathon_profile', JSON.stringify(profile));
+      mergeRemoteEdits(data);
     }
   });
   db.collection('runs').where('userId','==',userId).onSnapshot(snap => {
@@ -1043,6 +1074,18 @@ function getEffectivePlanDay(weekNum, dayIdx) {
   // Keep the description's mileage in sync with the adjusted miles
   if (((override && override.adaptive) || bonusApplied) && merged.miles > 0 && typeof merged.desc === 'string') {
     merged.desc = merged.desc.replace(/^[\d.]+\s*mi/, merged.miles + 'mi');
+  }
+  // Manual edits save without zones or tip: fill them in from the workout type
+  if (merged.type && merged.type !== 'rest') {
+    if (!merged.zones || !merged.zones.length) {
+      for (const w of plan.weeks) {
+        const m = w.days.find(d => d.type === merged.type && d.zones && d.zones.length);
+        if (m) { merged.zones = m.zones.slice(); break; }
+      }
+    }
+    if (!merged.tip && typeof TIPS !== 'undefined' && TIPS[merged.type]) merged.tip = TIPS[merged.type];
+  } else if (merged.type === 'rest' && !merged.tip && typeof TIPS !== 'undefined' && TIPS.rest) {
+    merged.tip = TIPS.rest;
   }
   return merged;
 }
@@ -1932,7 +1975,7 @@ function openDayEdit(dateKey, wi, di) {
   const plan = getPlan();
   const week = plan.weeks[wi];
   const day = week.days[di];
-  const override = planOverrides[dateKey] || day;
+  const override = getEffectivePlanDay(wi + 1, di);
   document.getElementById('day-edit-body').innerHTML = `
     <input type="hidden" id="edit-date-key" value="${dateKey}">
     <div class="form-group">
@@ -1975,6 +2018,7 @@ function saveDayEdit() {
   const pid = profile.planId || 'original';
   planOverrides[dateKey] = { type, miles, desc, tip: '', zones: [] };
   localStorage.setItem('plan_overrides_' + pid, JSON.stringify(planOverrides));
+  pushManualEdits();
   closeDayEdit();
   renderPlanTab();
   renderDashboard();
@@ -3327,13 +3371,13 @@ function closeWhatsNew() {
   <div id="whats-new-modal" style="background:var(--card);border-radius:20px;padding:28px 24px;max-width:340px;width:90%;box-shadow:0 20px 60px rgba(0,0,0,0.4);">
     <div style="font-size:22px;font-weight:700;margin-bottom:4px;">What's New ✨</div>
     <div style="font-size:13px;color:var(--text2);margin-bottom:20px;">Plan update just landed</div>
-    <div style="display:flex;gap:12px;margin-bottom:16px;"><span style="font-size:28px;">📅</span><div><div style="font-weight:600;margin-bottom:2px;">Shifted Training Schedule</div><div style="font-size:13px;color:var(--text2);">Thursday runs move to Friday, Saturday becomes rest, and Sunday is now your long run day.</div></div></div><div style="display:flex;gap:12px;margin-bottom:16px;"><span style="font-size:28px;">📏</span><div><div style="font-weight:600;margin-bottom:2px;">Weekly Miles Rebalanced</div><div style="font-size:13px;color:var(--text2);">The Sunday recovery miles are now spread across your Tuesday and Wednesday runs, and mileage totals match everywhere.</div></div></div>
+    <div style="display:flex;gap:12px;margin-bottom:16px;"><span style="font-size:28px;">📅</span><div><div style="font-weight:600;margin-bottom:2px;">Shifted Training Schedule</div><div style="font-size:13px;color:var(--text2);">Thursday runs move to Friday, Saturday becomes rest, and Sunday is now your long run day.</div></div></div><div style="display:flex;gap:12px;margin-bottom:16px;"><span style="font-size:28px;">🔄</span><div><div style="font-weight:600;margin-bottom:2px;">Plan Edits Sync</div><div style="font-size:13px;color:var(--text2);">Changes you make to a day now show on every device, and edited days keep their zone chips.</div></div></div>
     <button onclick="(function(){var o=document.getElementById('whats-new-overlay');o.style.opacity='0';setTimeout(function(){o.style.display='none';},400);})()" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-size:16px;font-weight:600;cursor:pointer;margin-top:4px;">Got it!</button>
   </div>
 </div>
 <script>
 (function(){
-  var VERSION='2026-12-10-v1';
+  var VERSION='2026-12-10-v2';
   try {
     if(localStorage.getItem('mt_seen_whats_new')!==VERSION){
       var o=document.getElementById('whats-new-overlay');

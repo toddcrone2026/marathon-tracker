@@ -783,6 +783,36 @@ function updateHeader() {
   sub.textContent = rd.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ' · ' + plan.name;
 }
 
+// Manual day edits (date-keyed) sync through Firestore so every device and browser shows them
+function getManualEdits() {
+  const out = {};
+  Object.keys(planOverrides).forEach(k => { if (/^\d{4}-\d{2}-\d{2}$/.test(k) && planOverrides[k] && !planOverrides[k].adaptive) out[k] = planOverrides[k]; });
+  return out;
+}
+function pushManualEdits() {
+  try {
+    if (!userId || typeof db === 'undefined') return;
+    const pid = (profile && profile.planId) || 'original';
+    db.collection('users').doc(userId).set({ ['planEdits_' + pid]: getManualEdits() }, { merge: true }).catch(() => {});
+  } catch(e) {}
+}
+function mergeRemoteEdits(data) {
+  try {
+    const pid = (profile && profile.planId) || 'original';
+    const remote = data && data['planEdits_' + pid];
+    const local = getManualEdits();
+    const merged = Object.assign({}, remote || {}, local);
+    let changed = false;
+    Object.keys(merged).forEach(k => { if (JSON.stringify(planOverrides[k]) !== JSON.stringify(merged[k])) { planOverrides[k] = merged[k]; changed = true; } });
+    if (changed) {
+      localStorage.setItem('plan_overrides_' + pid, JSON.stringify(planOverrides));
+      try { renderPlanTab(); } catch(e) {}
+      try { renderDashboard(); } catch(e) {}
+    }
+    if (JSON.stringify(merged) !== JSON.stringify(remote || {})) pushManualEdits();
+  } catch(e) {}
+}
+
 function initApp() {
   const pid = profile.planId || 'original';
   try { planOverrides = JSON.parse(localStorage.getItem('plan_overrides_' + pid) || '{}'); } catch(e) { planOverrides = {}; }
@@ -838,6 +868,7 @@ async function loadData() {
       if (data.hrResting) { profile.hrResting = data.hrResting; }
       if (data.hrMax) { profile.hrMax = data.hrMax; }
       localStorage.setItem('marathon_profile', JSON.stringify(profile));
+      mergeRemoteEdits(data);
     }
   });
   db.collection('runs').where('userId','==',userId).onSnapshot(snap => {
@@ -1987,6 +2018,7 @@ function saveDayEdit() {
   const pid = profile.planId || 'original';
   planOverrides[dateKey] = { type, miles, desc, tip: '', zones: [] };
   localStorage.setItem('plan_overrides_' + pid, JSON.stringify(planOverrides));
+  pushManualEdits();
   closeDayEdit();
   renderPlanTab();
   renderDashboard();

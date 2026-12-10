@@ -1044,6 +1044,18 @@ function getEffectivePlanDay(weekNum, dayIdx) {
   if (((override && override.adaptive) || bonusApplied) && merged.miles > 0 && typeof merged.desc === 'string') {
     merged.desc = merged.desc.replace(/^[\d.]+\s*mi/, merged.miles + 'mi');
   }
+  // Manual edits save without zones or tip: fill them in from the workout type
+  if (merged.type && merged.type !== 'rest') {
+    if (!merged.zones || !merged.zones.length) {
+      for (const w of plan.weeks) {
+        const m = w.days.find(d => d.type === merged.type && d.zones && d.zones.length);
+        if (m) { merged.zones = m.zones.slice(); break; }
+      }
+    }
+    if (!merged.tip && typeof TIPS !== 'undefined' && TIPS[merged.type]) merged.tip = TIPS[merged.type];
+  } else if (merged.type === 'rest' && !merged.tip && typeof TIPS !== 'undefined' && TIPS.rest) {
+    merged.tip = TIPS.rest;
+  }
   return merged;
 }
 
@@ -1932,7 +1944,7 @@ function openDayEdit(dateKey, wi, di) {
   const plan = getPlan();
   const week = plan.weeks[wi];
   const day = week.days[di];
-  const override = planOverrides[dateKey] || day;
+  const override = getEffectivePlanDay(wi + 1, di);
   document.getElementById('day-edit-body').innerHTML = `
     <input type="hidden" id="edit-date-key" value="${dateKey}">
     <div class="form-group">

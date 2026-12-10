@@ -1013,7 +1013,8 @@ function getEffectivePlanDay(weekNum, dayIdx) {
   }
   let base = plan.weeks[weekNum - 1].days[effectiveDayIdx];
   // Thu and Sat become rest days in shifted weeks (not race week)
-  if (weekNum >= currentWeekNum && !isRaceWeek && (dayIdx === 3 || dayIdx === 5)) {
+  const forcedRest = weekNum >= currentWeekNum && !isRaceWeek && (dayIdx === 3 || dayIdx === 5);
+  if (forcedRest) {
     const tip = dayIdx === 3 ? "Rest day — run moves to Friday." : "Rest day — long run moves to Sunday.";
     base = { type: 'rest', miles: 0, desc: 'Rest', tip, zones: [] };
   }
@@ -1021,8 +1022,28 @@ function getEffectivePlanDay(weekNum, dayIdx) {
   const planStart = new Date(plan.planStart); planStart.setHours(0,0,0,0);
   const dayDate = new Date(planStart.getTime() + ((weekNum-1)*7 + dayIdx) * 86400000);
   const dateKey = formatDateKey(dayDate);
-  const override = planOverrides[dateKey] || planOverrides[`w${weekNum}d${dayIdx}`];
+  // User edits belong to the displayed day; adaptive mileage changes belong to the workout's original slot
+  let override = planOverrides[dateKey] || planOverrides[`w${weekNum}d${dayIdx}`];
+  if (override && override.adaptive) override = null;
+  if (!override && !forcedRest) {
+    const ad = planOverrides[`w${weekNum}d${effectiveDayIdx}`];
+    if (ad && ad.adaptive) override = ad;
+  }
   const merged = override ? { ...base, ...override } : { ...base };
+  // Shifted weeks lose the Sunday recovery run: spread those miles across Tue and Wed (skip past days and user edits)
+  let bonusApplied = false;
+  const shiftedWeek = weekNum >= currentWeekNum && !isRaceWeek;
+  if (shiftedWeek && (dayIdx === 1 || dayIdx === 2) && merged.miles > 0 && !(override && !override.adaptive)) {
+    const lost = (plan.weeks[weekNum - 1].days[6].miles) || 0;
+    const tueShare = Math.round(lost / 2 * 2) / 2;
+    const bonus = dayIdx === 1 ? tueShare : lost - tueShare;
+    const today0 = new Date(); today0.setHours(0,0,0,0);
+    if (bonus > 0 && dayDate >= today0) { merged.miles = merged.miles + bonus; bonusApplied = true; }
+  }
+  // Keep the description's mileage in sync with the adjusted miles
+  if (((override && override.adaptive) || bonusApplied) && merged.miles > 0 && typeof merged.desc === 'string') {
+    merged.desc = merged.desc.replace(/^[\d.]+\s*mi/, merged.miles + 'mi');
+  }
   return merged;
 }
 
@@ -1042,7 +1063,7 @@ function buildWeekGrid(wi, weekRuns) {
     if (!done) { if (w.type==='long') cls='long-run'; else if (w.type!=='rest') cls='scheduled'; } else cls='completed';
     if (isToday) cls += ' today-ring';
     return `<div class="week-day-cell"><div class="week-day-label">${d}</div><div class="week-day-dot ${cls}">${done?'✓':(w.miles>0?w.miles:'–')}</div><div class="week-day-miles">${w.miles>0?w.miles+'mi':''}</div></div>`;
-  }).join('')}</div><div style="margin-top:10px;font-size:12px;color:var(--text2);">${week.total}mi planned ${week.label?'· <span style="color:var(--gold)">'+week.label+'</span>':''}</div>`;
+  }).join('')}</div><div style="margin-top:10px;font-size:12px;color:var(--text2);">${week.days.reduce((s,d,di)=>s+(getEffectivePlanDay(wi.weekNum,di).miles||0),0)}mi planned ${week.label?'· <span style="color:var(--gold)">'+week.label+'</span>':''}</div>`;
 }
 
 function getCurrentWeekInfo() {
@@ -2335,7 +2356,7 @@ async function openAICoach() {
   const recentRuns = allRuns.slice(0, 10);
   const weekMiles = thisWeekRuns.reduce((s,r) => s+(r.miles||0), 0);
   const planWeek = wi ? plan.weeks[wi.weekNum-1] : null;
-  const planMiles = planWeek ? planWeek.total : 0;
+  const planMiles = planWeek ? planWeek.days.reduce((s,d,di)=>s+(getEffectivePlanDay(wi.weekNum,di).miles||0),0) : 0;
   const totalMiles = allRuns.reduce((s,r) => s+(r.miles||0), 0);
   const avgPace = allRuns.filter(r=>r.pace>0).slice(0,5).reduce((s,r,i,a)=>s+r.pace/a.length,0);
 
@@ -2369,14 +2390,15 @@ async function getWeeklyFeedback() {
   const wi = getCurrentWeekInfo();
   const thisWeekRuns = getThisWeekRuns(wi);
   const planWeek = wi ? plan.weeks[wi.weekNum-1] : null;
+  const planMiles = planWeek ? planWeek.days.reduce((s,d,di)=>s+(getEffectivePlanDay(wi.weekNum,di).miles||0),0) : 0;
   const weekMiles = thisWeekRuns.reduce((s,r)=>s+(r.miles||0),0);
 
   const prompt = `You are a marathon coach. Give a brief weekly training summary (3-4 sentences) for this runner:
 
 Week ${wi?.weekNum} of ${plan.totalWeeks}, Phase: ${wi ? plan.phases[wi.weekNum] : 'unknown'}
-Planned: ${planWeek?.total || 0} miles (${planWeek?.label || ''})
+Planned: ${planMiles} miles (${planWeek?.label || ''})
 Logged runs this week: ${thisWeekRuns.map(r=>`${r.date}: ${r.miles}mi${r.pace>0?' @ '+Math.floor(r.pace)+':'+(Math.round((r.pace%1)*60)).toString().padStart(2,'0')+'/mi':''}${r.feel?' ('+r.feel+')':''}`).join(', ') || 'none yet'}
-Total week miles: ${weekMiles.toFixed(1)} / ${planWeek?.total || 0} planned
+Total week miles: ${weekMiles.toFixed(1)} / ${planMiles} planned
 Days left in week: ${7 - new Date().getDay()} days
 
 Summarize how the week is going, whether they're on track, and what to focus on for the remaining days. Be specific and encouraging.`;
@@ -3304,14 +3326,14 @@ function closeWhatsNew() {
 <div id="whats-new-overlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:500;align-items:center;justify-content:center;opacity:0;transition:opacity 0.4s;">
   <div id="whats-new-modal" style="background:var(--card);border-radius:20px;padding:28px 24px;max-width:340px;width:90%;box-shadow:0 20px 60px rgba(0,0,0,0.4);">
     <div style="font-size:22px;font-weight:700;margin-bottom:4px;">What's New ✨</div>
-    <div style="font-size:13px;color:var(--text2);margin-bottom:20px;">Schedule update just landed</div>
-    <div style="display:flex;gap:12px;margin-bottom:16px;"><span style="font-size:28px;">📅</span><div><div style="font-weight:600;margin-bottom:2px;">Shifted Training Schedule</div><div style="font-size:13px;color:var(--text2);">Thursday runs move to Friday, Saturday becomes rest, and Sunday is now your long run day.</div></div></div>
+    <div style="font-size:13px;color:var(--text2);margin-bottom:20px;">Plan update just landed</div>
+    <div style="display:flex;gap:12px;margin-bottom:16px;"><span style="font-size:28px;">📅</span><div><div style="font-weight:600;margin-bottom:2px;">Shifted Training Schedule</div><div style="font-size:13px;color:var(--text2);">Thursday runs move to Friday, Saturday becomes rest, and Sunday is now your long run day.</div></div></div><div style="display:flex;gap:12px;margin-bottom:16px;"><span style="font-size:28px;">📏</span><div><div style="font-weight:600;margin-bottom:2px;">Weekly Miles Rebalanced</div><div style="font-size:13px;color:var(--text2);">The Sunday recovery miles are now spread across your Tuesday and Wednesday runs, and mileage totals match everywhere.</div></div></div>
     <button onclick="(function(){var o=document.getElementById('whats-new-overlay');o.style.opacity='0';setTimeout(function(){o.style.display='none';},400);})()" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-size:16px;font-weight:600;cursor:pointer;margin-top:4px;">Got it!</button>
   </div>
 </div>
 <script>
 (function(){
-  var VERSION='2026-12-07-v1';
+  var VERSION='2026-12-10-v1';
   try {
     if(localStorage.getItem('mt_seen_whats_new')!==VERSION){
       var o=document.getElementById('whats-new-overlay');
